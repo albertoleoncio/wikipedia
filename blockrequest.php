@@ -75,11 +75,19 @@ class BloqBotRequests extends WikiAphpiLogged
             'letitle'   => $page
         ];
 
-        $queryResult = $this->see($info_params)['query']['logevents']['0'];
+        $apiResult = $this->see($info_params);
+        if (
+            !isset($apiResult['query']['logevents']) ||
+            empty($apiResult['query']['logevents']) ||
+            !isset($apiResult['query']['logevents'][0])
+        ) {
+            return false;
+        }
+        $queryResult = $apiResult['query']['logevents'][0];
         if (!isset($queryResult['params']['description'])) {
             return false;
         }
-        return $queryResult ?? false;
+        return $queryResult;
     }
 
     /**
