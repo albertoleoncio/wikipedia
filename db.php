@@ -8,6 +8,26 @@ require_once 'WikiAphpi/main.php';
  */
 class BlockingDiscussion extends WikiAphpiOAuth
 {
+    private $captchaSubmission = [];
+    private $lastApiResponse = [];
+
+    /**
+     * Attach CAPTCHA data only to the API edit request made for the current workflow step.
+     */
+    public function setCaptchaSubmission(array $captchaSubmission)
+    {
+        $this->captchaSubmission = $captchaSubmission;
+    }
+
+    public function performRequest(array $params, bool $isPost, array $headers = []): array
+    {
+        if ($isPost && ($params['action'] ?? null) === 'edit') {
+            $params += $this->captchaSubmission;
+        }
+
+        $this->lastApiResponse = parent::performRequest($params, $isPost, $headers);
+        return $this->lastApiResponse;
+    }
 
     /**
      * Retrieve the category data for a given account name.
@@ -255,36 +275,113 @@ class BlockingDiscussion extends WikiAphpiOAuth
      * @param array $user Info about the user from OAuth.
      * @return void
     */
-    public function run($conta, $evidence, $defesa, $diff, $user)
+    public function createWorkflow($conta, $evidence, $defesa, $diff, $user)
     {
+        // Check if the user are a sysop, which will allow them to mass message directly
         $sysop = in_array('massmessage', $user['rights']);
 
+        // Get data from the discussion page, if it exists
         $result = $this->getCategory($conta);
+
+        // Determine if this is the first discussion page for the user
         $isFirst = isset($result['-1']);
+
+        // Determine if the discussion page is a disambiguation page
         $isDesambig = !$isFirst && $this->isDesambig($result);
 
+        // Determine the index for the new discussion page based on whether it's the first or a disambiguation page
         $index = $isFirst ? '' : ($isDesambig ? $this->getCount($conta) : '/2');
 
-        $this->doNewDB($conta, $defesa, $evidence, $diff, $index);
-        $this->doAddList($conta, $index);
-        $this->doMRConduta($conta, $index);
+        $steps = ['new-db', 'add-list', 'mr-conduta'];
         if (!$isFirst && !$isDesambig) {
-            $this->doMoveOldDB($conta);
-            $this->doDesambig($conta);
+            $steps[] = 'move-old-db';
+            $steps[] = 'disambiguation';
         }
-        $this->doRequestMassMessage($conta, $sysop, $user['username']);
-        $this->doNotifyUser($conta);
+        $steps[] = 'mass-message';
+        $steps[] = 'notify-user';
 
-        return true;
+        return [
+            'conta' => $conta,
+            'evidence' => $evidence,
+            'defesa' => $defesa,
+            'diff' => $diff,
+            'index' => $index,
+            'sysop' => $sysop,
+            'username' => $user['username'],
+            'steps' => $steps,
+            'current' => 0,
+        ];
+    }
+
+    public function currentStepNeedsCaptcha(array $workflow)
+    {
+        $step = $workflow['steps'][$workflow['current']] ?? null;
+        return $step !== null
+            && $step !== 'move-old-db'
+            && !($step === 'mass-message' && $workflow['sysop']);
+    }
+
+    public function runWorkflowStep(array $workflow, array $captchaSubmission)
+    {
+        $step = $workflow['steps'][$workflow['current']] ?? null;
+        if ($step === null) {
+            throw new LogicException('Não há uma etapa de edição pendente.');
+        }
+
+        $this->setCaptchaSubmission($captchaSubmission);
+        try {
+            switch ($step) {
+                case 'new-db':
+                    $this->doNewDB(
+                        $workflow['conta'],
+                        $workflow['defesa'],
+                        $workflow['evidence'],
+                        $workflow['diff'],
+                        $workflow['index']
+                    );
+                    break;
+                case 'add-list':
+                    $this->doAddList($workflow['conta'], $workflow['index']);
+                    break;
+                case 'mr-conduta':
+                    $this->doMRConduta($workflow['conta'], $workflow['index']);
+                    break;
+                case 'move-old-db':
+                    $this->doMoveOldDB($workflow['conta']);
+                    break;
+                case 'disambiguation':
+                    $this->doDesambig($workflow['conta']);
+                    break;
+                case 'mass-message':
+                    $this->doRequestMassMessage(
+                        $workflow['conta'],
+                        $workflow['sysop'],
+                        $workflow['username']
+                    );
+                    break;
+                case 'notify-user':
+                    $this->doNotifyUser($workflow['conta']);
+                    break;
+                default:
+                    throw new LogicException('Etapa desconhecida no fluxo de edição.');
+            }
+        } finally {
+            $this->setCaptchaSubmission([]);
+        }
+    }
+
+    public function getCaptchaFailure()
+    {
+        return $this->lastApiResponse['edit']['captcha']
+            ?? $this->lastApiResponse['error']['captcha']
+            ?? null;
     }
 }
 
 
 /**
- * This code block instantiates the necessary classes and runs the `run()` method
- * of the `BlockingDiscussion` class with the provided parameters.
- *
- * If the `conta` parameter is not set, the code block returns `false`.
+ * Handle the multi-edit workflow one API action at a time so each edit can carry
+ * its own hCaptcha response token.
  */
 $conta =    filter_input(INPUT_POST, 'conta',    FILTER_SANITIZE_FULL_SPECIAL_CHARS);
 $evidence = filter_input(INPUT_POST, 'evidence', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
@@ -292,11 +389,91 @@ $defesa =   filter_input(INPUT_POST, 'defesa',   FILTER_SANITIZE_FULL_SPECIAL_CH
 $diff =     filter_input(INPUT_POST, 'diff',     FILTER_SANITIZE_FULL_SPECIAL_CHARS);
 $discussion = new BlockingDiscussion('https://pt.wikipedia.org/w/api.php', $db_consumer_token, $db_secret_token);
 $user = $discussion->checkLogin();
-if ($conta) {
-    $run = $discussion->run($conta, $evidence, $defesa, $diff, $user);
-} else {
-    $run = false;
+
+session_start();
+if (!isset($_SESSION['dbFormToken'])) {
+    $_SESSION['dbFormToken'] = bin2hex(random_bytes(32));
 }
+$formToken = $_SESSION['dbFormToken'];
+$run = false;
+$workflowError = null;
+$workflow = $_SESSION['dbWorkflow'] ?? null;
+$workflowActive = is_array($workflow) && $user
+    && $workflow['username'] === $user['username'];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $submittedToken = $_POST['formToken'] ?? '';
+    if (!is_string($submittedToken) || !hash_equals($formToken, $submittedToken)) {
+        $workflowError = 'A sessão expirou. Atualize a página e tente novamente.';
+    } elseif (!$user) {
+        $workflowError = 'Identifique-se para iniciar uma discussão.';
+    } elseif (($_POST['workflowAction'] ?? '') === 'start') {
+        if (!$conta) {
+            $workflowError = 'Informe o nome do usuário.';
+        } else {
+            $workflow = $discussion->createWorkflow($conta, $evidence, $defesa, $diff, $user);
+            $_SESSION['dbWorkflow'] = $workflow;
+            $workflowActive = true;
+        }
+    } elseif (($_POST['workflowAction'] ?? '') === 'continue' && $workflowActive) {
+        $captchaSubmission = [];
+        if (isset($_POST['captchaword']) && is_string($_POST['captchaword'])) {
+            $captchaSubmission = [
+                'captchaid' => is_string($_POST['captchaid'] ?? null) ? $_POST['captchaid'] : '',
+                'captchaword' => $_POST['captchaword'],
+            ];
+            if (($workflow['captchaFailure']['error'] ?? null) === 'forceshowcaptcha') {
+                $captchaSubmission['wgConfirmEditForceShowCaptcha'] = true;
+            }
+        }
+
+        try {
+            $discussion->runWorkflowStep($workflow, $captchaSubmission);
+            $workflow['current']++;
+            unset($workflow['captchaFailure']);
+            if ($workflow['current'] >= count($workflow['steps'])) {
+                unset($_SESSION['dbWorkflow']);
+                $workflow = null;
+                $workflowActive = false;
+                $run = true;
+            } else {
+                $_SESSION['dbWorkflow'] = $workflow;
+            }
+        } catch (ContentRetrievalException $exception) {
+            $captchaFailure = $discussion->getCaptchaFailure();
+            if (is_array($captchaFailure)) {
+                $workflow['captchaFailure'] = $captchaFailure;
+                $_SESSION['dbWorkflow'] = $workflow;
+                $workflowError = 'A Wikipédia solicitou um hCaptcha para continuar. Resolva o desafio e tente novamente.';
+            } else {
+                $workflowError = $exception->getMessage();
+            }
+        }
+    }
+
+    if ($workflow !== null && isset($_SESSION['dbWorkflow'])) {
+        $workflow = $_SESSION['dbWorkflow'];
+        $workflowActive = $user && $workflow['username'] === $user['username'];
+    }
+}
+session_write_close();
+
+$hasSkipCaptcha = $user && in_array('skipcaptcha', $user['rights'], true);
+$captchaFailure = $workflow['captchaFailure'] ?? null;
+$currentStepNeedsCaptcha = $workflowActive && $discussion->currentStepNeedsCaptcha($workflow);
+$showCaptchaWidget = $currentStepNeedsCaptcha && (!$hasSkipCaptcha || is_array($captchaFailure));
+$captchaSiteKey = is_array($captchaFailure) && !empty($captchaFailure['key'])
+    ? $captchaFailure['key']
+    : '898a04de-820c-40d4-95c2-426ebd509dac';
+$stepLabels = [
+    'new-db' => 'Criar a discussão',
+    'add-list' => 'Publicar na lista de pedidos',
+    'mr-conduta' => 'Atualizar o painel de pedidos',
+    'move-old-db' => 'Arquivar a discussão anterior',
+    'disambiguation' => 'Criar a página de desambiguação',
+    'mass-message' => 'Solicitar o envio de mensagem em massa',
+    'notify-user' => 'Notificar o usuário',
+];
 
 ?><!DOCTYPE html>
 <html lang="pt-BR">
@@ -316,8 +493,17 @@ if ($conta) {
                             <p>Olá <?=$user['username']?>!</p>
                             <p>Pedido aberto com sucesso!</p>
                             <p>Para abrir um novo pedido, <a href="javascript:window.location.href = window.location.href;">clique aqui</a>.</p>
+                        <?php elseif($workflowActive): ?>
+                            <p>Olá <?=$user['username']?>!</p>
+                            <p>Etapa <?=($workflow['current'] + 1)?> de <?=count($workflow['steps'])?>: <?=$stepLabels[$workflow['steps'][$workflow['current']]]?></p>
+                            <?php if($workflowError): ?>
+                                <p class="w3-text-red" role="alert"><?=htmlspecialchars($workflowError, ENT_QUOTES, 'UTF-8')?></p>
+                            <?php endif; ?>
                         <?php elseif($user): ?>
                             <p>Olá <?=$user['username']?>!</p>
+                            <?php if($workflowError): ?>
+                                <p class="w3-text-red" role="alert"><?=htmlspecialchars($workflowError, ENT_QUOTES, 'UTF-8')?></p>
+                            <?php endif; ?>
                         <?php else: ?>
                             <p>Olá! Você precisará se identificar 
                                 <a href="<?=$_SERVER['SCRIPT_NAME']?>?oauth=seek">aqui</a>
@@ -325,14 +511,16 @@ if ($conta) {
                         <?php endif; ?>
                     </div>
                 </div>
-                <?php if($user && !$run) : ?>
+                <?php if($user && !$run && !$workflowActive) : ?>
                     <div class="w3-row-padding w3-center w3-margin-top">
                         <form method="post">
                             <div class="w3-container w3-padding-48 w3-card">
+                                <input type="hidden" name="formToken" value="<?=htmlspecialchars($formToken, ENT_QUOTES, 'UTF-8')?>">
+                                <input type="hidden" name="workflowAction" value="start">
                                 <p class="w3-center w3-wide">NOME DO USUÁRIO</p>
                                 <p class="w3-text-grey">
                                     <input class="w3-input w3-padding-16 w3-border"
-                                    type="text" name="conta" placeholder="Usuário">
+                                    type="text" name="conta" placeholder="Usuário" required>
                                 </p>
                                 <br>
                                 <p class="w3-center w3-wide">EVIDÊNCIAS:</p>
@@ -362,10 +550,78 @@ if ($conta) {
                         </form>
                     </div>
                 <?php endif; ?>
+                <?php if($workflowActive): ?>
+                    <div class="w3-row-padding w3-center w3-margin-top">
+                        <form method="post" id="workflow-form">
+                            <div class="w3-container w3-padding-24 w3-card">
+                                <input type="hidden" name="formToken" value="<?=htmlspecialchars($formToken, ENT_QUOTES, 'UTF-8')?>">
+                                <input type="hidden" name="workflowAction" value="continue">
+                                <?php if($showCaptchaWidget): ?>
+                                    <p>Confirme que você é uma pessoa para autorizar esta edição.</p>
+                                    <div id="hcaptcha-widget"></div>
+                                    <input type="hidden" name="captchaid" value="">
+                                    <input type="hidden" name="captchaword" id="captcha-response">
+                                    <p id="captcha-status" role="status" aria-live="polite">Carregando a verificação...</p>
+                                    <button class="w3-button w3-block w3-black w3-margin-top" type="submit" id="workflow-submit" disabled>Continuar</button>
+                                <?php else: ?>
+                                    <button class="w3-button w3-block w3-black w3-margin-top" type="submit">Continuar</button>
+                                <?php endif; ?>
+                            </div>
+                        </form>
+                    </div>
+                <?php endif; ?>
             </div>
         </div>
         <hr>
         <?php include_once('footer.html'); ?>
+        <?php if($showCaptchaWidget): ?>
+            <script>
+                const workflowForm = document.getElementById('workflow-form');
+                const captchaResponse = document.getElementById('captcha-response');
+                const captchaStatus = document.getElementById('captcha-status');
+                const workflowSubmit = document.getElementById('workflow-submit');
+                let captchaWidgetId;
+                let captchaReady = false;
+
+                window.onHcaptchaLoaded = function() {
+                    captchaWidgetId = hcaptcha.render('hcaptcha-widget', {
+                        sitekey: '<?=htmlspecialchars($captchaSiteKey, ENT_QUOTES, 'UTF-8')?>',
+                        size: 'invisible',
+                        callback: function(token) {
+                            captchaResponse.value = token;
+                            workflowForm.submit();
+                        },
+                        'expired-callback': function() {
+                            captchaResponse.value = '';
+                            workflowSubmit.disabled = false;
+                            captchaStatus.textContent = 'A verificação expirou. Tente novamente.';
+                        },
+                        'error-callback': function() {
+                            workflowSubmit.disabled = false;
+                            captchaStatus.textContent = 'Não foi possível carregar o hCaptcha. Tente novamente.';
+                        }
+                    });
+                    captchaReady = true;
+                    workflowSubmit.disabled = false;
+                    captchaStatus.textContent = 'Clique em Continuar para executar a verificação.';
+                };
+
+                workflowForm.addEventListener('submit', function(event) {
+                    if (captchaResponse.value) {
+                        return;
+                    }
+                    event.preventDefault();
+                    if (!captchaReady) {
+                        captchaStatus.textContent = 'A verificação ainda está carregando.';
+                        return;
+                    }
+                    workflowSubmit.disabled = true;
+                    captchaStatus.textContent = 'Verificando...';
+                    hcaptcha.execute(captchaWidgetId);
+                });
+            </script>
+            <script async defer src="https://hcaptcha.wikimedia.org/1/api.js?onload=onHcaptchaLoaded&amp;render=explicit&amp;hl=pt"></script>
+        <?php endif; ?>
         <script>
             const evidenceInput = document.getElementById('evidence');
             const evidencePreview = document.getElementById('evidence-preview');
