@@ -59,7 +59,7 @@ class Suffrage extends WikiAphpiUnlogged
     {
         $params = [
             'action'        => 'query',
-            'format'        => 'php',
+            'format'        => 'json',
             'list'          => 'usercontribs',
             'uclimit'       => '301',
             'ucnamespace'   => '0',
@@ -113,7 +113,13 @@ class Suffrage extends WikiAphpiUnlogged
             return [0, 'DORMANT', $timestamp];
         }
 
-        if ($first > strtotime("$timestamp -90 days")) {
+        $firstTimestamp = strtotime($first);
+        $minimumTimestamp = strtotime("$timestamp -90 days");
+        if ($firstTimestamp === false || $minimumTimestamp === false) {
+            throw new UnexpectedValueException('Invalid timestamp returned while verifying suffrage.');
+        }
+
+        if ($firstTimestamp > $minimumTimestamp) {
             return [0, 'IMMATURE', $timestamp];
         }
 
