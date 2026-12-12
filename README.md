@@ -41,6 +41,7 @@ Bots:
 ### AlbeROBOT
 
 - urcold.php - Script para remover arquivos de conteúdo restrito das categorias de eliminação inseridas erroneamente.
+- cleanupusercategories.php - Remove categorias de artigos em páginas de usuário.
 - fnc.php - Gera lista de fontes não confiáveis a partir da categoria da central de confiabilidade.
 - editnoticesbot.php - Cria e elimina Editnotices de sobre variantes da Língua Portuguesa nos artigos.
 - working.php - Textos em processo de transcrição no Wikisource que foram modificados recentemente.
