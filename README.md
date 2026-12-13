@@ -8,6 +8,20 @@ Scripts para alguns bots da Wikipédia, dentre outras coisas.
 
 Para formatar datas localizadas no PHP 8.4, habilite a extensão `intl`.
 
+## Execuções no Toolforge
+
+Os scripts de bot cadastrados em `bin/job-monitor.php` só aceitam execução por PHP CLI; acessá-los diretamente pela web retorna 404. Execute-os pelo lançador, que grava o resultado e a saída de cada execução em `$HOME/.alberobot-runs`, fora da área pública do site:
+
+```sh
+php public_html/bin/run-job.php blockrequest
+```
+
+Os horários informados estão em `jobs.yaml`, com `emails: onfailure` para manter notificações de falha. `blockcatch.php` não foi agendado porque não foi fornecida uma frequência. Depois de preparar o Toolforge, carregue com `toolforge jobs load jobs.yaml`. As expressões cron foram copiadas literalmente; confira o fuso horário e desative os agendamentos antigos no cron-job.org antes de ativar os novos para evitar execuções duplicadas. Consulte [Running jobs](https://wikitech.wikimedia.org/wiki/Help:Toolforge/Running_jobs) para as opções atualizadas.
+
+O painel público único fica em `jobs.php` e é somente leitura, para que qualquer pessoa possa acompanhar o bot. O serviço web e os jobs precisam compartilhar o mesmo diretório de histórico. Por padrão, ambos usam `$HOME/.alberobot-runs`; defina `ALBEROBOT_RUNS_DIR` nos dois serviços se os diretórios home forem diferentes. O painel mostra até 50 execuções e os últimos 64 KiB de cada log. As linhas seguem o formato `data/hora [NÍVEL] mensagem`; a saída original de cada script (stdout e stderr) é preservada sob o nível `SCRIPT`. Como os logs são públicos, não registre neles senhas, tokens ou outras informações privadas.
+
+Mantenha o arquivo `credenciais.php` e os demais segredos necessários no local privado esperado pelos scripts; não os inclua no repositório. `blockcatch.php` também cria `cookie.inc` no diretório de trabalho e não deve ser executado simultaneamente com outra instância.
+
 ## Usuários
 
 Operador dos bots: https://pt.wikipedia.org/wiki/Usuário:Albertoleoncio

@@ -1,0 +1,78 @@
+---
+- name: blockbadnames
+  command: php public_html/bin/run-job.php blockbadnames
+  image: php8.4
+  schedule: "23 22 * * *"
+  emails: onfailure
+
+- name: blockrequest
+  command: php public_html/bin/run-job.php blockrequest
+  image: php8.4
+  schedule: "*/5 * * * *"
+  emails: onfailure
+
+- name: blockreverts
+  command: php public_html/bin/run-job.php blockreverts
+  image: php8.4
+  schedule: "*/10 * * * *"
+  emails: onfailure
+
+- name: blockrollback
+  command: php public_html/bin/run-job.php blockrollback
+  image: php8.4
+  schedule: "*/10 * * * *"
+  emails: onfailure
+
+- name: cleanupusercategories
+  command: php public_html/bin/run-job.php cleanupusercategories
+  image: php8.4
+  schedule: "*/5 * * * *"
+  emails: onfailure
+
+- name: ead
+  command: php public_html/bin/run-job.php ead
+  image: php8.4
+  schedule: "0 * * * *"
+  emails: onfailure
+
+- name: eatuais
+  command: php public_html/bin/run-job.php eatuais
+  image: php8.4
+  schedule: "*/10 * * * *"
+  emails: onfailure
+
+- name: editnoticesbot
+  command: php public_html/bin/run-job.php editnoticesbot
+  image: php8.4
+  schedule: "0 */3 * * *"
+  emails: onfailure
+
+- name: potd
+  command: php public_html/bin/run-job.php potd
+  image: php8.4
+  schedule: "0 * * * *"
+  emails: onfailure
+
+- name: sabiaque
+  command: php public_html/bin/run-job.php sabiaque
+  image: php8.4
+  schedule: "*/30 * * * *"
+  emails: onfailure
+
+- name: urcold
+  command: php public_html/bin/run-job.php urcold
+  image: php8.4
+  schedule: "0 3 * * *"
+  emails: onfailure
+
+- name: working
+  command: php public_html/bin/run-job.php working
+  image: php8.4
+  schedule: "0 * * * *"
+  emails: onfailure
+
+- name: fnc
+  command: php public_html/bin/run-job.php fnc
+  image: php8.4
+  schedule: "0 2 * * *"
+  emails: onfailure
