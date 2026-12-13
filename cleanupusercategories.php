@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/bin/cli-guard.php';
 require_once './bin/globals.php';
 require_once 'WikiAphpi/main.php';
 
