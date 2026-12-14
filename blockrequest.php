@@ -317,17 +317,18 @@ class BloqBotRequests extends WikiAphpiLogged
         $blockLog = $this->isUserBlocked($this->getSectionTitle($text));
         if ($blockLog !== false) {
             if ($blockLog['expiry'] != "infinity" AND (strtotime($blockLog['expiry']) - strtotime($blockLog['timestamp']) < 90000)){
-                return;
+                return false;
             }
-            echo " e já finalizada. Fechando...";
             $text = $this->replaceInitialSection($text);
             $text = $this->replaceFinalBlockSection(
                 $text,
                 $blockLog,
                 $this->calculateBlockTime($blockLog)
             );
-            echo $this->edit($text, $section, true, "bot: Fechando pedido cumprido", $page);
+            return $this->edit($text, $section, true, "bot: Fechando pedido cumprido", $page) > 0;
         }
+
+        return false;
     }
 
     /**
@@ -343,11 +344,12 @@ class BloqBotRequests extends WikiAphpiLogged
     {
         $protectLog = $this->getProtectionInfo($this->getSectionTitle($text));
         if ($protectLog && $this->requestTimestamp($text) < $protectLog['timestamp']) {
-            echo " e já finalizada. Fechando...";
             $text = $this->replaceInitialSection($text);
             $text = $this->replaceFinalProtectSection($text, $protectLog);
-            echo $this->edit($text, $section, true, "bot: Fechando pedido cumprido", $page);
+            return $this->edit($text, $section, true, "bot: Fechando pedido cumprido", $page) > 0;
         }
+
+        return false;
     }
 
     /**
@@ -355,28 +357,47 @@ class BloqBotRequests extends WikiAphpiLogged
      * Para cada seção da página fornecida, verifica se ela ainda está aberta e, se estiver, processa a seção para
      * determinar se ela deve ser fechada. As seções são fechadas se o pedido correspondente tiver sido cumprido.
      * @param string $page O nome da página de pedidos a ser processada.
+     * @return array Number of checked, open, and closed sections.
      */
     public function run($page, $type)
     {
-        echo "\n\nIniciando página $page";
         $sections = $this->getSections($page);
         unset($sections[array_key_first($sections)]);
+        $openSections = 0;
+        $closedSections = 0;
         foreach ($sections as $section => $text) {
-            echo "\nProcessando seção ".$section;
             if (!$this->isSectionAnswered($text)) {
-                echo " ainda aberta";
+                $openSections++;
                 if ($type == 'protect') {
-                    $this->processProtectingSection($text, $section, $page);
+                    $closedSections += (int)$this->processProtectingSection($text, $section, $page);
                 } else {
-                    $this->processBlockingSection($text, $section, $page);
+                    $closedSections += (int)$this->processBlockingSection($text, $section, $page);
                 }
             }
         }
+
+        return [
+            'page' => $page,
+            'sections_checked' => count($sections),
+            'open_sections' => $openSections,
+            'closed_sections' => $closedSections,
+        ];
     }
 }
 
 //Executa script
 $api = new BloqBotRequests('https://pt.wikipedia.org/w/api.php', $usernameBQ, $passwordBQ);
-$api->run('Wikipédia:Pedidos/Notificações de vandalismo', 'block');
-$api->run('Wikipédia:Pedidos/Revisão de nomes de usuário', 'block');
-$api->run('Wikipédia:Pedidos/Proteção', 'protect');
+foreach ([
+    ['Wikipédia:Pedidos/Notificações de vandalismo', 'block'],
+    ['Wikipédia:Pedidos/Revisão de nomes de usuário', 'block'],
+    ['Wikipédia:Pedidos/Proteção', 'protect'],
+] as list($page, $type)) {
+    $report = $api->run($page, $type);
+    printf(
+        "Resumo: pagina=%s; secoes_verificadas=%d; abertas=%d; fechadas=%d\n",
+        $report['page'],
+        $report['sections_checked'],
+        $report['open_sections'],
+        $report['closed_sections']
+    );
+}

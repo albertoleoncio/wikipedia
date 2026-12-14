@@ -199,4 +199,12 @@ class BlockReverts extends WikiAphpiLogged
 
 // Run script
 $api = new BlockReverts('https://pt.wikipedia.org/w/api.php', $usernameBQ, $passwordBQ);
-print_r($api->run());
+$report = $api->run();
+printf(
+	"Resumo: reversoes_analisadas=%d; candidatos=%d; casos_registrados=%d; ja_notificados=%d; telegram_falhas=%d\n",
+	$report['rollbacks_in_window'],
+	$report['candidates_found'],
+	$report['new_cases_processed'],
+	$report['already_reported_skipped'],
+	$report['telegram_failed']
+);

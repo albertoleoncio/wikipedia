@@ -164,7 +164,7 @@ class Working extends WikiAphpiLogged
     /**
      * Runs the full workflow and updates the target template page.
      *
-     * @return int New revision id or 0 when no change was made.
+     * @return array Number of Index pages processed and the revision id (0 when unchanged).
      */
     public function run()
     {
@@ -178,16 +178,26 @@ class Working extends WikiAphpiLogged
 
         $wikitext = $this->buildWikitext($qualityByIndex);
 
-        return $this->edit(
+        $revisionId = $this->edit(
             $wikitext,
             null,
             false,
             'bot: Atualizando progressos',
             'Predefinição:Progressos recentes'
         );
+
+        return [
+            'indexes_processed' => count($qualityByIndex),
+            'revision_id' => $revisionId,
+        ];
     }
 }
 
 // Run script
 $api = new Working('https://pt.wikisource.org/w/api.php', $username, $password);
-print_r($api->run());
+$report = $api->run();
+printf(
+    "Resumo: indices_consultados=%d; resultado=%s\n",
+    $report['indexes_processed'],
+    $report['revision_id'] === 0 ? 'sem_alteracoes' : "revisao={$report['revision_id']}"
+);

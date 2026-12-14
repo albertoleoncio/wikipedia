@@ -140,10 +140,6 @@ class BadRollback extends WikiAphpiLogged
 
         //Processa cada registro de bloqueio
         foreach ($logs as $log) {
-
-        	// Exibe mensagem de processamento do log
-        	echo "Processando log {$log["logid"]}\n";
-
             //Verifica se incidente já foi lançado
             if (in_array($log['logid'], $notified)) {
                 continue;
@@ -206,21 +202,32 @@ class BadRollback extends WikiAphpiLogged
 	 * Este método é responsável por compilar notificações de incidentes envolvendo reversores na Wikipédia e salvar
 	 * esses incidentes em duas páginas: a página de incidentes e a página de log para evitar duplicidade.
 	 * Para isso, a função chama as funções auxiliares `compileNotifications()`, `saveIncidentLogs()` e `saveIncidents()`.
-	 * @return void
+	 * @return array Counts of analyzed blocks and created incidents.
 	 */
 	public function run()
 	{
+	    $logs = $this->getRecentBlocks();
 	    $notifications = $this->compileNotifications(
-	        $this->getRecentBlocks(),
+	        $logs,
 	        $this->getRollbackers(),
 	        $this->getNotified()
 	    );
 
 	    $this->saveIncidentLogs($notifications);
 	    $this->saveIncidents($notifications);
+
+	    return [
+	        'blocks_checked' => count($logs),
+	        'incidents_created' => count($notifications),
+	    ];
 	}
 }
 
 //Executa script
 $badRollback = new BadRollback('https://pt.wikipedia.org/w/api.php', $usernameBQ, $passwordBQ);
-$badRollback->run();
+$report = $badRollback->run();
+printf(
+    "Resumo: bloqueios_analisados=%d; incidentes_criados=%d\n",
+    $report['blocks_checked'],
+    $report['incidents_created']
+);

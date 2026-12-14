@@ -232,6 +232,7 @@ class UnreliableSources extends WikiAphpiLogged
      *   5. Adds the processed consensus data to the list array, using the name as the key.
      *   6. Compiles the table using the `compileTable()` method, passing the list array.
      *   7. Calls the `edit()` method to update the Wikipedia page with the compiled table.
+     * @return array Counts of approved and listed sources and the edit revision id.
      */
     public function run()
     {
@@ -244,9 +245,21 @@ class UnreliableSources extends WikiAphpiLogged
             $list[$data["name"]] = $data;
         }
 
-        $this->edit($this->compileTable($list), NULL, FALSE, "bot: Atualizando lista", "Wikipédia:Fontes não confiáveis/Lista");
+        $revisionId = $this->edit($this->compileTable($list), NULL, FALSE, "bot: Atualizando lista", "Wikipédia:Fontes não confiáveis/Lista");
+
+        return [
+            'approved_sources' => count($approvedSources),
+            'listed_sources' => count($list),
+            'revision_id' => $revisionId,
+        ];
     }
 }
 
 $api = new UnreliableSources('https://pt.wikipedia.org/w/api.php',$username, $password);
-$api->run();
+$report = $api->run();
+printf(
+    "Resumo: fontes_aprovadas=%d; listadas=%d; resultado=%s\n",
+    $report['approved_sources'],
+    $report['listed_sources'],
+    $report['revision_id'] === 0 ? 'sem_alteracoes' : "revisao={$report['revision_id']}"
+);

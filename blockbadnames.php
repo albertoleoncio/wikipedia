@@ -158,12 +158,16 @@ class BadNames extends WikiAphpiLogged {
     private function checkAndRemoveCategory($userTalk, $timestamp) {
         if ($this->isUserBlocked($userTalk)) {
             $this->removeImproperNameCategory($userTalk);
+            return 'category_removed';
         } else {
             $renameDeadline = date("U", strtotime($timestamp)) + 432000;
             if ($renameDeadline < time()) {
                 $this->nullEdit($userTalk);
+                return 'categories_refreshed';
             }
         }
+
+        return 'unchanged';
     }
 
     /**
@@ -177,12 +181,13 @@ class BadNames extends WikiAphpiLogged {
     private function checkAndPrepareRequest($userTalk) {
         if ($this->isUserBlocked($userTalk)) {
             $this->removeImproperNameCategory($userTalk);
+            return ['', true];
         } else {
             if ($this->isPendingRequest($userTalk)) {
-                return '';
+                return ['', false];
             } else {
                 $user = $this->getUserFromUserTalk($userTalk);
-                return "\n\n{{subst:Nome de usuário impróprio/BloqBot|{$user}}}";
+                return ["\n\n{{subst:Nome de usuário impróprio/BloqBot|{$user}}}", false];
             }
         }
     }
@@ -193,10 +198,17 @@ class BadNames extends WikiAphpiLogged {
     private function processNotifiedUsers() {
         $cat = "Categoria:!Usuários_com_nomes_impróprios_notificados";
         $notified = $this->getCategorizedUserTalkPages($cat);
+        $stats = ['checked' => count($notified), 'categories_removed' => 0, 'categories_refreshed' => 0];
         foreach ($notified as $user) {
-            echo "Processando usuário {$user["title"]}\n";
-            $this->checkAndRemoveCategory($user["title"], $user["timestamp"]);
+            $result = $this->checkAndRemoveCategory($user["title"], $user["timestamp"]);
+            if ($result === 'category_removed') {
+                $stats['categories_removed']++;
+            } elseif ($result === 'categories_refreshed') {
+                $stats['categories_refreshed']++;
+            }
         }
+
+        return $stats;
     }
 
     /**
@@ -207,9 +219,11 @@ class BadNames extends WikiAphpiLogged {
         $pending = $this->getCategorizedUserTalkPages($cat);
 
         $requests = '';
+        $categoriesRemoved = 0;
         foreach ($pending as $user) {
-        	echo "Processando usuário {$user["title"]}\n";
-            $requests .= $this->checkAndPrepareRequest($user["title"], $user["timestamp"]);
+            list($request, $categoryRemoved) = $this->checkAndPrepareRequest($user["title"], $user["timestamp"]);
+            $requests .= $request;
+            $categoriesRemoved += (int)$categoryRemoved;
         }
         $this->edit(
             $requests,
@@ -218,6 +232,12 @@ class BadNames extends WikiAphpiLogged {
             "bot: Inserindo pedido(s) de usuário(s) notificado(s) há 5 dias",
             "Wikipédia:Pedidos/Revisão de nomes de usuário"
         );
+
+        return [
+            'checked' => count($pending),
+            'requests_added' => substr_count($requests, '{{subst:Nome de usuário impróprio/BloqBot|'),
+            'categories_removed' => $categoriesRemoved,
+        ];
     }
 
     /**
@@ -231,6 +251,7 @@ class BadNames extends WikiAphpiLogged {
             $listUsers[] = $this->getUserFromUserTalk($user["title"]);
         }
 
+        $added = 0;
         foreach ($log as $event) {
             #Verifica se o usuário renomeado está bloqueado localmente
             $username = $event["params"]["newuser"] ?? null;
@@ -239,11 +260,9 @@ class BadNames extends WikiAphpiLogged {
             }
 
             if ($this->isUserBlocked("User talk:{$username}")) {
-                echo "Processando usuário {$username}\n";
                 #Verifa se o usuário já está na categoria de monitoramento de usuários notificados
                 if (array_search($username, $listUsers) === false) {
                     #Se não estiver, adiciona categoria de monitoramento de usuários notificados
-                    echo "- Usuário {$username} não está na categoria de monitoramento de usuários renomeados, adicionando...\n";
                     $this->edit(
                         "\n{{subst:Nome de usuário impróprio/Renomeado|{$username}}}",
                         "append",
@@ -251,22 +270,37 @@ class BadNames extends WikiAphpiLogged {
                         "bot: Inserindo categoria de usuário renomeado",
                         "User talk:{$username}"
                     );
+                    $added++;
                 }
             }
         }
+
+        return ['rename_events' => count($log), 'monitoring_categories_added' => $added];
     }
 
     /**
      * Processa usuários
      */
     public function processUsers() {
-        $this->processNotifiedUsers();
-        $this->processPendingUsers();
-        $this->processRenamedUsers();
+        return [
+            'notified' => $this->processNotifiedUsers(),
+            'pending' => $this->processPendingUsers(),
+            'renamed' => $this->processRenamedUsers(),
+        ];
     }
 
 }
 
 //Executa script
 $badNames = new BadNames('https://pt.wikipedia.org/w/api.php', $usernameBQ, $passwordBQ);
-$badNames->processUsers();
+$report = $badNames->processUsers();
+printf(
+    "Resumo: notificadas_verificadas=%d; categorias_removidas=%d; categorias_atualizadas=%d; pedidos_verificados=%d; pedidos_criados=%d; eventos_renomeacao=%d; novas_marcacoes=%d\n",
+    $report['notified']['checked'],
+    $report['notified']['categories_removed'] + $report['pending']['categories_removed'],
+    $report['notified']['categories_refreshed'],
+    $report['pending']['checked'],
+    $report['pending']['requests_added'],
+    $report['renamed']['rename_events'],
+    $report['renamed']['monitoring_categories_added']
+);

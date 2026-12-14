@@ -73,8 +73,7 @@ class Ead extends WikiAphpiLogged
      * a log page, and publishing a tweet and updating the log page if necessary.
      * @param array $tokens An array containing the Twitter API access token, access token secret,
      *                      consumer key, and consumer secret, in this order.
-     * @return array An array containing the ID of the tweet posted and the title of the featured article
-     *               (or the log page if the article has not changed since the last run).
+     * @return array Execution status, article title, and revision ID when updated.
      */
     public function run($tokens)
     {
@@ -83,14 +82,14 @@ class Ead extends WikiAphpiLogged
         $currentArticle = $this->getCurrentArticle();
 
         if ($currentArticle == $lastArticle) {
-            return [$currentArticle, $lastArticle];
-        } else {
-            return [
-                $this->doLog($currentArticle, $logPage),
-                //$this->doTweet($currentArticle, $tokens)
-            ];
+            return ['updated' => false, 'article' => $currentArticle, 'revision_id' => 0];
         }
 
+        return [
+            'updated' => true,
+            'article' => $currentArticle,
+            'revision_id' => $this->doLog($currentArticle, $logPage),
+        ];
     }
 }
 
@@ -102,4 +101,9 @@ $tokens = [
     $twitter_access_token_secret
 ];
 $api = new Ead('https://pt.wikipedia.org/w/api.php', $username, $password);
-print_r($api->run($tokens));
+$report = $api->run($tokens);
+printf(
+    "Resumo: artigo=%s; resultado=%s\n",
+    $report['article'],
+    $report['updated'] ? "atualizado_revisao={$report['revision_id']}" : 'sem_alteracoes'
+);

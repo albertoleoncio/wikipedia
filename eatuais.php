@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/bin/cli-guard.php';
 require_once './bin/globals.php';
+require_once __DIR__ . '/bin/proposal-analyzer.php';
 require_once 'WikiAphpi/main.php';
 require_once "tpar/twitteroauth/autoload.php";
 use Abraham\TwitterOAuth\TwitterOAuth;
@@ -53,60 +54,6 @@ class EventosAtuais extends WikiAphpiLogged
             'texto'     => trim($parsedSection['texto']["1"]["0"]),
             'article'   => trim($parsedSection['article']["1"]["0"])
         ];
-    }
-
-    /**
-     * Analyzes a proposal section and returns APPROVED if it is approved,
-     * SKIP if it is not yet eligible for approval, or REJECTED if it is rejected.
-     *
-     * @param array $parsedSection An array containing parsed data of the proposal section
-     * @return string Returns APPROVED if the proposal is approved, SKIP if it is not eligible for approval, or REJECTED if it is rejected
-     */
-    private function proposalAnalyser($parsedSection)
-    {
-        $discordo = $parsedSection['discordo'];
-        $concordo = $parsedSection['concordo'];
-        $elapsed = $parsedSection['elapsed'];
-
-        // If the section was not pending, return SKIP
-        if ($parsedSection['bot'] !== "s") {
-            return 'SKIP';
-        }
-
-        // Determine the minimum number of approvals based on elapsed time
-        $minConcordo = 0;
-        $rejectionAllowed = false;
-        if ($elapsed < 7200) { // 0-2h
-            echo "<b>0~2</b>";
-            $minConcordo = 6;
-        } elseif ($elapsed < 14400) { // 2-4h
-            echo "<b>2~4</b>";
-            $minConcordo = 5;
-        } elseif ($elapsed < 21600) { // 4-6h
-            echo "<b>4~6</b>";
-            $minConcordo = 3;
-        } elseif ($elapsed < 43200) { // 6-12h
-            echo "<b>6~12</b>";
-            $minConcordo = 2;
-        } elseif ($elapsed < 86400) { // 12-24h
-            echo "<b>12~24</b>";
-            $minConcordo = 1;
-        } else { // >= 24h
-            echo "<b>>=24</b>";
-            $minConcordo = ceil(($concordo + $discordo) * 0.75);
-            $rejectionAllowed = true; // allow approval or rejection based on ratio
-        }
-
-        // Check if the number of approvals meets the minimum requirement
-        if ($discordo > 0 && !$rejectionAllowed) {
-            return 'SKIP';
-        } elseif ($concordo < $minConcordo && !$rejectionAllowed) {
-            return 'SKIP';
-        } elseif ($concordo >= $minConcordo) {
-            return 'APPROVED';
-        } else {
-            return 'REJECTED';
-        }
     }
 
     /**
@@ -316,6 +263,7 @@ class EventosAtuais extends WikiAphpiLogged
         $nominationPage = "Wikipédia:Eventos atuais/Propostas";
 
         $sectionText = $this->getSections($nominationPage);
+        $report = ['proposals_checked' => 0, 'skipped' => 0, 'approved' => 0, 'rejected' => 0];
 
         foreach ($sectionText as $section => $text) {
 
@@ -324,23 +272,36 @@ class EventosAtuais extends WikiAphpiLogged
             }
 
             $parser = $this->proposalParser($text);
-            echo "\n{$parser['article']}: ".bcdiv($parser['elapsed'], 60, 0)." minutos / {$parser['concordo']} concordos / {$parser['discordo']} discordos => ";
-
-            $proposalStatus = $this->proposalAnalyser($parser);
-            echo " - $proposalStatus";
+            $proposalStatus = ProposalAnalyzer::analyze($parser)['status'];
+            $report['proposals_checked']++;
 
             if ($proposalStatus === 'SKIP') {
+                $report['skipped']++;
                 continue;
             }
 
-            if($proposalStatus === 'REJECTED') {
+            if ($proposalStatus === 'REJECTED') {
                 $this->declineNomination($text, $section, $nominationPage);
+                $report['rejected']++;
+                printf("Proposta decidida: %s (rejeitada)\n", $parser['article']);
             }
 
-            if($proposalStatus === 'APPROVED') {
+            if ($proposalStatus === 'APPROVED') {
                 $this->approveNomination($text, $section, $nominationPage, $parser, $tokens);
+                $report['approved']++;
+                printf("Proposta decidida: %s (aprovada)\n", $parser['article']);
             }
         }
+
+        printf(
+            "Resumo: propostas_verificadas=%d; aguardando=%d; aprovadas=%d; rejeitadas=%d\n",
+            $report['proposals_checked'],
+            $report['skipped'],
+            $report['approved'],
+            $report['rejected']
+        );
+
+        return $report;
     }
 }
 

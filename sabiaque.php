@@ -462,14 +462,13 @@ class SabiaQue extends WikiAphpiLogged
      * @var $tweetID: a int representing the published tweet ID
      *
      * @param array $tokens An array with keys and tokens of the Twitter API
-     * @return void
+     * @return array Execution status and relevant details.
     */
     public function run($tokens)
     {
         $deadline = $this->isDeadlineMet();
         if ($deadline !== 0) {
-            echo "$deadline segundos até o prazo de publicação";
-            return;
+            return ['published' => false, 'seconds_until_deadline' => $deadline];
         }
 
         $approvedNominationPage = "Wikipédia:Sabia que/Propostas/Aprovadas";
@@ -499,6 +498,8 @@ class SabiaQue extends WikiAphpiLogged
             list($creatorMessage, $creatorTalkPage) = $this->compileUserTalkPage($creator, $article, $newFact, true);
             $this->edit($creatorMessage, 'append', false, "bot: (xtr) Inserindo ParabénsSQ para criador do artigo", $creatorTalkPage);
         }
+
+        return ['published' => true, 'article' => $article];
     }
 }
 
@@ -509,4 +510,9 @@ $tokens = [
     $twitter_access_token_secret
 ];
 $api = new SabiaQue('https://pt.wikipedia.org/w/api.php', $usernameSQ, $passwordSQ);
-$api->run($tokens);
+$report = $api->run($tokens);
+if ($report['published']) {
+    printf("Resumo: publicacao=realizada; artigo=%s\n", $report['article']);
+} else {
+    printf("Resumo: publicacao=aguardando; prazo_em_segundos=%d\n", $report['seconds_until_deadline']);
+}

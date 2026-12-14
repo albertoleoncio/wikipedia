@@ -117,4 +117,12 @@ class Urcold extends WikiAphpiLogged
 
 // Run script
 $api = new Urcold('https://pt.wikipedia.org/w/api.php', $username, $password);
-print_r($api->run());
+$report = $api->run();
+printf(
+	"Resumo: arquivos_verificados=%d; elegiveis=%d; atualizados=%d; sem_data=%d; exemplos_atualizados=%s\n",
+	$report['checked_files'],
+	$report['eligible_files'],
+	count($report['edited_files']),
+	count($report['skipped_without_timestamp']),
+	implode(', ', array_column(array_slice($report['edited_files'], 0, 5), 'page'))
+);

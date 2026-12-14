@@ -167,13 +167,5 @@ class Potd extends WikiAphpiLogged
     }
 }
 
-//Executa script
-/*$tokens = [
-    $twitter_consumer_key,
-    $twitter_consumer_secret,
-    $twitter_access_token,
-    $twitter_access_token_secret
-];
-$api = new Potd('https://pt.wikipedia.org/w/api.php', $username, $password);
-print_r($api->run($tokens));
-echo "\nExecução finalizada";*/
+// The publishing workflow is currently disabled in this script.
+echo "Resumo: publicacao_imagem_do_dia=desativada; nenhuma_acao_realizada\n";

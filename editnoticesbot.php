@@ -126,14 +126,17 @@ class EditNotices extends WikiAphpiLogged
      */
     private function deletePages($pagesToDelete)
     {
+        $deleted = [];
         foreach ($pagesToDelete as $page) {
             $this->delete(
                 "MediaWiki:Editnotice-0-$page",
                 "G1 - [[WP:ER#ERg1|Eliminação técnica]] (bot: Eliminando editnotice desnecessário)"
             );
-            echo("<br>Eliminado MediaWiki:Editnotice-0-$page");
+            $deleted[] = "MediaWiki:Editnotice-0-$page";
             sleep(10);
         }
+
+        return $deleted;
     }
 
     /**
@@ -146,6 +149,7 @@ class EditNotices extends WikiAphpiLogged
      */
     private function createPages($pagesToCreate, $editNoticeData)
     {
+        $created = [];
         foreach ($pagesToCreate as $page) {
             $this->edit(
                 "{{:$editNoticeData}}",
@@ -154,9 +158,11 @@ class EditNotices extends WikiAphpiLogged
                 "bot: Criando editnotice",
                 "MediaWiki:Editnotice-0-$page"
             );
-            echo("<br>Criado MediaWiki:Editnotice-0-$page");
+            $created[] = "MediaWiki:Editnotice-0-$page";
             sleep(10);
         }
+
+        return $created;
     }
 
     /**
@@ -168,6 +174,7 @@ class EditNotices extends WikiAphpiLogged
      *        - "afinidade": The name of the category containing articles with strong ties to the country where the language variation is spoken.
      *        - "escrito": The name of the category containing articles written in the language variation.
      *        - "afluir": The name of the page that will be linked in the main Edit Notice.
+     * @return array Lists of pages where edit notices were created and deleted.
      */
     public function run($category, $editNoticeData)
     {
@@ -177,8 +184,10 @@ class EditNotices extends WikiAphpiLogged
         $toCreate = array_diff($needs, $exists);
         $toDelete = array_diff($exists, $needs);
 
-        $this->deletePages($toDelete);
-        $this->createPages($toCreate, $editNoticeData["afluir"]);
+        $deleted = $this->deletePages($toDelete);
+        $created = $this->createPages($toCreate, $editNoticeData["afluir"]);
+
+        return ['created' => $created, 'deleted' => $deleted];
     }
 }
 
@@ -214,5 +223,13 @@ $data = [
 ];
 $api = new EditNotices('https://pt.wikipedia.org/w/api.php', $usernameEN, $passwordEN);
 foreach ($data as $iso => $variation) {
-    $api->run($iso, $variation);
+    $report = $api->run($iso, $variation);
+    printf(
+        "Resumo: variacao=%s; editnotices_criados=%d; exemplos_criados=%s; eliminados=%d; exemplos_eliminados=%s\n",
+        $iso,
+        count($report['created']),
+        implode(', ', array_slice($report['created'], 0, 5)),
+        count($report['deleted']),
+        implode(', ', array_slice($report['deleted'], 0, 5))
+    );
 }

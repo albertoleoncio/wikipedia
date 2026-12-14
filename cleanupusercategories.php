@@ -9,7 +9,7 @@ class UserCategoryCleanup extends WikiAphpiLogged
      * Removes eligible category links, leaving comments and literal-code tags untouched.
      *
      * @param string $text
-     * @return array
+     * @return array Execution counts and examples of affected pages.
      */
     private function removeArticleCategories($text)
     {
@@ -183,44 +183,74 @@ class UserCategoryCleanup extends WikiAphpiLogged
     public function run()
     {
         $categories = $this->getUserCategories();
+        $report = [
+            'categories_checked' => count($categories),
+            'pages_checked' => 0,
+            'pages_skipped' => 0,
+            'pages_updated' => 0,
+            'pages_unchanged' => 0,
+            'updated_page_examples' => [],
+            'manual_reviews_requested' => 0,
+            'manual_review_examples' => [],
+            'manual_reviews_already_requested' => 0,
+        ];
         foreach ($categories as $category) {
-            echo "- Processando categoria: $category" . "\n<br>\n";
             $userPages = $this->getUserPagesInCategory($category);
             foreach ($userPages as $userPage) {
                 // Skip if page is a .js or .css page
                 if (preg_match('/\.(js|css)$/i', $userPage)) {
-                    echo "-- Pulando página de script/estilo: $userPage" . "\n<br>\n";
+                    $report['pages_skipped']++;
                     continue;
                 }
 
+                $report['pages_checked']++;
                 $content = $this->get($userPage);
                 list($newContent, $removedCategories) = $this->removeArticleCategories($content);
 
                 if (!empty($removedCategories)) {
-                    echo "-- Página: $userPage" . "\n<br>\n";
-                    echo "-- Categorias removidas: " . implode(', ', $removedCategories) . "\n<br>\n";
-
-                    $this->edit($newContent, null, true, "bot: Removendo categorias de artigo em páginas de usuário (ver [[WP:TESTCAT]])", $userPage);
-                    echo "--- Alterações aplicadas." . "\n<br>\n";
+                    $revisionId = $this->edit($newContent, null, true, "bot: Removendo categorias de artigo em páginas de usuário (ver [[WP:TESTCAT]])", $userPage);
+                    if ($revisionId === 0) {
+                        $report['pages_unchanged']++;
+                    } else {
+                        $report['pages_updated']++;
+                        if (count($report['updated_page_examples']) < 5) {
+                            $report['updated_page_examples'][] = $userPage;
+                        }
+                    }
                     sleep(10); // Sleep to avoid hitting API limits
                 } else {
                     // Categories not removed automatically. Request manual review.
-                    echo "-- Página: $userPage" . "\n<br>\n";
-                    echo "-- Nenhuma categoria removida automaticamente. Solicitar revisão manual." . "\n<br>\n";
-
                     // Check if the page already has a notice to avoid duplicates
                     $manualReviewRequests = $this->getManualReviewRequests();
                     if (!in_array($category, $manualReviewRequests)) {
                         $this->requestManualReview($userPage, $category);
-                        echo "--- Pedido de revisão manual enviado." . "\n<br>\n";
+                        $report['manual_reviews_requested']++;
+                        if (count($report['manual_review_examples']) < 5) {
+                            $report['manual_review_examples'][] = $category;
+                        }
                         sleep(10); // Sleep to avoid hitting API limits
+                    } else {
+                        $report['manual_reviews_already_requested']++;
                     }
                 }
             }
         }
 
+        return $report;
     }
 }
 
 $api = new UserCategoryCleanup('https://pt.wikipedia.org/w/api.php', $username, $password);
-print_r($api->run());
+$report = $api->run();
+printf(
+    "Resumo: categorias=%d; paginas_verificadas=%d; paginas_atualizadas=%d; sem_alteracoes_concorrentes=%d; exemplos_paginas=%s; paginas_js_css_ignoradas=%d; revisoes_manuais_solicitadas=%d; exemplos_revisao=%s; revisoes_ja_existentes=%d\n",
+    $report['categories_checked'],
+    $report['pages_checked'],
+    $report['pages_updated'],
+    $report['pages_unchanged'],
+    implode(', ', $report['updated_page_examples']),
+    $report['pages_skipped'],
+    $report['manual_reviews_requested'],
+    implode(', ', array_unique($report['manual_review_examples'])),
+    $report['manual_reviews_already_requested']
+);
